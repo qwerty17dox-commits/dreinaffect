@@ -1,9 +1,9 @@
 # language: Python, file: app.py
-# DreinLink — всё в одном файле:
-#   - Telegram-бот (webhook)
-#   - Flask: клоака /v/<token>, Mini App /webapp, приём initData, /api/loot
-#   - Точка входа одна: python app.py
-# Конфиг — в блоке ниже. Ничего больше заполнять не нужно.
+# DreinLink — всё в одном файле (исправленная версия):
+#   - Flask: клоака /v/<token>, Mini App /webapp, /api/collect, /api/loot, вебхук Telegram
+#   - Telegram-бот: инициализация один раз, синхронная обработка update
+#   - Конфиг в блоке ниже.
+# Запуск: python app.py
 
 import os
 import re
@@ -19,7 +19,7 @@ import requests
 from flask import Flask, request, jsonify, render_template_string
 from flask_cors import CORS
 
-from telegram import Update, Bot
+from telegram import Update
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -33,9 +33,7 @@ from telegram.ext import (
 # ============================================================
 BOT_TOKEN = "9129843045:AAGeRQeEv1xId-ea_V6oyAAc3fqEflMvzMI"
 BOT_USERNAME = "Drein_affect_bot"
-# На Render после первого деплоя появится URL вида https://xxx.onrender.com —
-# вставь его сюда и передеплой, либо задай через переменную окружения PUBLIC_URL.
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://REPLACE_ME.onrender.com")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://dreinaffect.onrender.com")
 RECEIVER_USERNAME = "affectcode"
 
 API_ID = 29921886
@@ -188,27 +186,33 @@ telegram_app = Application.builder().token(BOT_TOKEN).build()
 telegram_app.add_handler(CommandHandler("start", start_cmd))
 telegram_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_link))
 
+# Глобальный event loop для вебхука
+bot_loop = asyncio.new_event_loop()
+asyncio.set_event_loop(bot_loop)
+bot_loop.run_until_complete(telegram_app.initialize())
+
 
 @app.route(WEBHOOK_PATH, methods=["POST"])
 def webhook():
-    if not telegram_app.bot:
-        telegram_app.initialize()
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    update = Update.de_json(request.get_json(force=True), telegram_app.bot)
-    loop.run_until_complete(telegram_app.process_update(update))
-    return "ok", 200
+    try:
+        payload = request.get_json(force=True)
+        update = Update.de_json(payload, telegram_app.bot)
+        bot_loop.run_until_complete(telegram_app.process_update(update))
+        return "ok", 200
+    except Exception as e:
+        print("[webhook error]", repr(e))
+        return "error", 500
 
 
 @app.route("/set_webhook")
 def set_webhook():
     base = PUBLIC_URL.rstrip("/")
     url = f"{base}{WEBHOOK_PATH}"
-    ok = requests.get(
+    r = requests.get(
         f"https://api.telegram.org/bot{BOT_TOKEN}/setWebhook?url={url}",
         timeout=15,
     ).json()
-    return jsonify(ok)
+    return jsonify(r)
 
 
 @app.route("/")
